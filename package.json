@@ -4,7 +4,7 @@
   "description": "Fault-tolerant event ingestion and async processing service",
   "type": "module",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node -e \"const fs=require('node:fs');fs.mkdirSync('dist/db',{recursive:true});fs.copyFileSync('src/db/schema.sql','dist/db/schema.sql')\"",
     "start": "node dist/server.js",
     "worker": "node dist/worker.js",
     "dev": "tsx watch src/server.ts",

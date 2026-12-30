@@ -1,0 +1,96 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ftei
+      POSTGRES_PASSWORD: ftei
+      POSTGRES_DB: ftei
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ftei -d ftei"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: .
+    command: ["node", "dist/db/migrate.js"]
+    environment:
+      DATABASE_URL: postgres://ftei:ftei@postgres:5432/ftei
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    command: ["node", "dist/server.js"]
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://ftei:ftei@postgres:5432/ftei
+      REDIS_URL: redis://redis:6379
+      ADMIN_API_KEY: admin-secret-key
+      RATE_LIMIT_CAPACITY: 200
+      RATE_LIMIT_REFILL_PER_SEC: 100
+      REDIS_POLICY_INGEST: fail-open
+      REDIS_POLICY_ADMIN_REPLAY: fail-closed
+      REDIS_POLICY_HEALTH: fail-open
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  worker:
+    build: .
+    command: ["node", "dist/worker.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://ftei:ftei@postgres:5432/ftei
+      WORKER_BATCH_SIZE: 50
+      WORKER_POLL_INTERVAL_MS: 100
+      WORKER_LEASE_SECONDS: 30
+      WORKER_MAX_ATTEMPTS: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      replicas: 2
+
+  k6:
+    image: grafana/k6:latest
+    profiles: ["bench"]
+    volumes:
+      - ./benchmarks:/scripts
+    environment:
+      BASE_URL: http://api:3000
+      API_KEY: acme-api-key-123
+    command: ["run", "/scripts/load-test.js"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+
